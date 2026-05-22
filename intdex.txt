@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>星际空间站：深空节点 - 调度版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary-glow: #00f2ff;
+            --danger-glow: #ff0055;
+            --bg-dark: #05070a;
+            --internal-bg: rgba(30, 58, 138, 0.2);
+            --external-bg: rgba(15, 23, 42, 0.4);
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-dark);
+            color: #e2e8f0;
+            overflow: hidden;
+            height: 100vh;
+            background-image: radial-gradient(circle at 50% 50%, rgba(0, 242, 255, 0.05) 0%, transparent 70%);
+        }
+
+        .orbitron { font-family: 'Orbitron', sans-serif; }
+
+        .station-grid {
+            display: grid;
+            grid-template-columns: repeat(10, 1fr);
+            gap: 6px;
+            width: 620px;
+            height: 620px;
+            background: rgba(2, 6, 17, 0.6);
+            backdrop-filter: blur(10px);
+            padding: 10px;
+            border-radius: 16px;
+            border: 1px solid rgba(0, 242, 255, 0.1);
+        }
+
+        .module-cell {
+            aspect-ratio: 1;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            position: relative;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            font-size: 1.6rem;
+            border: 1px solid transparent;
+            user-select: none;
+        }
+
+        /* 内部区域样式 */
+        .module-cell.internal {
+            background: var(--internal-bg);
+            border-color: rgba(59, 130, 246, 0.3);
+            box-shadow: inset 0 0 15px rgba(59, 130, 246, 0.1);
+        }
+        
+        /* 外部区域样式 */
+        .module-cell.external {
+            background: var(--external-bg);
+            border-color: rgba(148, 163, 184, 0.2);
+            background-image: linear-gradient(45deg, transparent 45%, rgba(255,255,255,0.05) 50%, transparent 55%);
+            background-size: 10px 10px;
+        }
+
+        .module-cell.locked {
+            opacity: 0.15;
+            border: 1px dashed rgba(51, 65, 85, 0.5);
+        }
+        .module-cell.locked:hover { opacity: 0.5; border-style: solid; }
+
+        .module-cell.occupied { border-color: var(--primary-glow); }
+        .module-cell.offline { filter: grayscale(1) opacity(0.5); }
+
+        .env-tag {
+            position: absolute;
+            bottom: 2px;
+            left: 2px;
+            font-size: 6px;
+            font-weight: bold;
+            padding: 1px 2px;
+            border-radius: 2px;
+            text-transform: uppercase;
+        }
+        .internal .env-tag { color: #60a5fa; background: rgba(30, 58, 138, 0.4); }
+        .external .env-tag { color: #94a3b8; background: rgba(51, 65, 85, 0.4); }
+
+        .resource-card {
+            background: rgba(15, 23, 42, 0.8);
+            border-bottom: 2px solid transparent;
+            padding: 6px 12px;
+            border-radius: 8px;
+            min-width: 100px;
+            backdrop-blur: 10px;
+        }
+
+        .progress-ring {
+            position: absolute;
+            inset: -2px;
+            border: 2px solid transparent;
+            border-top-color: var(--primary-glow);
+            border-radius: 10px;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .occupied:not(.offline) .progress-ring {
+            opacity: 0.5;
+            animation: rotate 4s linear infinite;
+        }
+        @keyframes rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+        .btn-mode {
+            padding: 5px 12px;
+            font-size: 11px;
+            font-weight: bold;
+            border-radius: 6px;
+            transition: all 0.2s;
+            background: rgba(15, 23, 42, 0.6);
+            border: 1px solid rgba(0, 242, 255, 0.2);
+            color: #67e8f9;
+        }
+        .btn-mode.active {
+            background: var(--primary-glow);
+            color: #05070a;
+            box-shadow: 0 0 15px var(--primary-glow);
+        }
+
+        /* 详情菜单样式 */
+        #detail-panel {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 320px;
+            background: rgba(10, 15, 25, 0.95);
+            border: 1px solid var(--primary-glow);
+            box-shadow: 0 0 30px rgba(0, 242, 255, 0.2);
+            border-radius: 16px;
+            z-index: 100;
+            backdrop-filter: blur(20px);
+        }
+
+        .mode-option {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            transition: all 0.2s;
+        }
+        .mode-option.selected {
+            border-color: var(--primary-glow);
+            background: rgba(0, 242, 255, 0.1);
+            box-shadow: inset 0 0 10px rgba(0, 242, 255, 0.1);
+        }
+    </style>
+</head>
+<body class="flex flex-col">
+
+    <div class="stars fixed inset-0 z-[-1] pointer-events-none" id="star-field"></div>
+
+    <header class="bg-slate-900/90 border-b border-cyan-900/50 p-4 backdrop-blur-xl z-20">
+        <div class="max-w-full mx-auto flex flex-wrap items-center justify-between gap-6">
+            <div class="flex items-center gap-4">
+                <div class="w-10 h-10 bg-cyan-600 rounded-xl flex items-center justify-center shadow-[0_0_20px_rgba(0,242,255,0.4)]">
+                    <span class="text-2xl">🛰️</span>
+                </div>
+                <div>
+                    <h1 class="orbitron text-lg font-bold tracking-tight text-cyan-400">DEEP SPACE NODE</h1>
+                    <p class="text-[9px] text-cyan-600 font-bold uppercase tracking-[0.2em]" id="sub-title">VERSION 4.0: SCHEDULING PROTOCOL</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-4">
+                <div class="flex gap-2">
+                    <div class="resource-card border-blue-500">
+                        <div class="text-[9px] uppercase text-slate-500 font-bold">物资 MAT</div>
+                        <div id="stat-mats" class="text-blue-400 font-bold text-sm">0</div>
+                    </div>
+                    <div class="resource-card border-cyan-400">
+                        <div class="text-[9px] uppercase text-slate-500 font-bold">氧气 O₂</div>
+                        <div id="stat-oxy" class="text-cyan-400 font-bold text-sm">100%</div>
+                    </div>
+                    <div class="resource-card border-emerald-500">
+                        <div class="text-[9px] uppercase text-slate-500 font-bold">粮食 FOOD</div>
+                        <div id="stat-food" class="text-emerald-400 font-bold text-sm">0</div>
+                    </div>
+                    <div class="resource-card border-purple-500">
+                        <div class="text-[9px] uppercase text-slate-500 font-bold">电力 PWR</div>
+                        <div id="stat-power" class="text-purple-400 font-bold text-sm">0 / 0</div>
+                    </div>
+                    <div class="resource-card border-amber-400">
+                        <div class="text-[9px] uppercase text-slate-500 font-bold">飞船 SHIP</div>
+                        <div id="stat-ships" class="text-amber-400 font-bold text-sm">0</div>
+                    </div>
+                    <div class="resource-card border-orange-500">
+                        <div class="text-[9px] uppercase text-slate-500 font-bold">岗位/人口</div>
+                        <div id="stat-jobs" class="text-orange-400 font-bold text-sm">0 / 0</div>
+                    </div>
+                </div>
+
+                <div class="flex bg-black/40 p-1.5 rounded-xl border border-cyan-900/30 gap-1 ml-4">
+                    <button onclick="toggleTestMode()" id="test-mode-btn" class="btn-mode">🛠️ 调试</button>
+                    <div class="w-[1px] bg-cyan-900/50 mx-1"></div>
+                    <button onclick="setSpeed(0)" id="speed-0" class="btn-mode">⏸️</button>
+                    <button onclick="setSpeed(1)" id="speed-1" class="btn-mode active">1x</button>
+                    <button onclick="setSpeed(4)" id="speed-4" class="btn-mode">4x</button>
+                </div>
+            </div>
+        </div>
+        <div class="mt-4 h-[2px] bg-slate-800 rounded-full overflow-hidden">
+            <div id="global-progress" class="h-full bg-cyan-500 transition-all duration-100"></div>
+        </div>
+    </header>
+
+    <main class="flex flex-1 overflow-hidden">
+        <aside class="w-72 bg-slate-900/70 border-r border-cyan-900/30 flex flex-col">
+            <div id="category-tabs" class="grid grid-cols-5 border-b border-cyan-900/30">
+                <button onclick="switchTab('hull')" class="py-3 text-[10px] font-bold border-b-2 border-cyan-500 bg-cyan-500/10">扩建</button>
+                <button onclick="switchTab('energy')" class="py-3 text-[10px] font-bold border-b-2 border-transparent hover:bg-slate-800">能源</button>
+                <button onclick="switchTab('life')" class="py-3 text-[10px] font-bold border-b-2 border-transparent hover:bg-slate-800">维生</button>
+                <button onclick="switchTab('hab')" class="py-3 text-[10px] font-bold border-b-2 border-transparent hover:bg-slate-800">居住</button>
+                <button onclick="switchTab('fab')" class="py-3 text-[10px] font-bold border-b-2 border-transparent hover:bg-slate-800">工业</button>
+            </div>
+            
+            <div id="module-list" class="flex-1 overflow-y-auto p-4 space-y-3"></div>
+
+            <div class="p-3 bg-black/50 border-t border-cyan-900/30">
+                <div id="log-console" class="h-24 overflow-y-auto text-[10px] font-mono text-cyan-800 space-y-1">
+                    <div>> 空间站核心已在线。</div>
+                </div>
+            </div>
+        </aside>
+
+        <section class="flex-1 p-6 flex items-center justify-center relative overflow-auto bg-slate-950">
+            <div class="station-grid" id="station-grid"></div>
+            
+            <!-- 详情浮窗 -->
+            <div id="detail-panel" class="p-5 flex flex-col">
+                <div class="flex justify-between items-start mb-4">
+                    <div>
+                        <h2 id="detail-title" class="orbitron text-cyan-400 font-bold text-sm">模块名称</h2>
+                        <p id="detail-status" class="text-[9px] text-slate-500 uppercase mt-1">运行状态: 良好</p>
+                    </div>
+                    <button onclick="closeDetail()" class="text-slate-500 hover:text-white">✕</button>
+                </div>
+                <div id="mode-selector" class="space-y-2 mb-6">
+                    <!-- 动态插入模式选项 -->
+                </div>
+                <div class="grid grid-cols-2 gap-2 mt-auto">
+                    <button id="toggle-building-btn" onclick="toggleCurrentBuilding()" class="py-2 bg-slate-800 text-[10px] font-bold rounded-lg border border-slate-700 hover:border-cyan-500 transition">切换开关</button>
+                    <button onclick="demolishCurrent()" class="py-2 bg-rose-900/20 text-rose-500 text-[10px] font-bold rounded-lg border border-rose-900/50 hover:bg-rose-900/40 transition">紧急拆除</button>
+                </div>
+            </div>
+
+            <div class="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-4 px-6 py-2.5 bg-slate-900/90 border border-cyan-500/30 rounded-full backdrop-blur-2xl">
+                <div id="instruction-text" class="text-[10px] text-cyan-300/70 font-medium italic"></div>
+                <div class="h-3 w-[1px] bg-slate-700"></div>
+                <div id="extra-tip" class="text-[9px] text-rose-400/80 font-bold uppercase tracking-wider">单击已建设施调度 | 双击拆除(返还70%)</div>
+                <div class="h-3 w-[1px] bg-slate-700"></div>
+                <button onclick="clearSelection()" class="px-4 py-1 hover:bg-cyan-500/20 text-cyan-400 rounded-full text-[10px] font-bold border border-cyan-500/50 transition">取消选择</button>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const modules = {
+            hull: [
+                { id: 'exp_int', name: '内部舱体加固', emoji: '🟦', mats: 10, expandType: 'internal', desc: '创建一个加压内部空间' },
+                { id: 'exp_ext', name: '外部挂架安装', emoji: '⬛', mats: 15, expandType: 'external', desc: '安装用于外部设备的桁架' }
+            ],
+            energy: [
+                { id: 'solar', name: '太阳能集热器', emoji: '🛰️', mats: 8, power: 30, type: 'external', desc: '必须在外部挂架安装' },
+                { id: 'fusion', name: '聚变反应堆', emoji: '☢️', mats: 150, power: 450, oxy: -20, jobs: 6, type: 'internal', desc: '高能产出，必须在内部' }
+            ],
+            life: [
+                { id: 'oxy_gen', name: '氧气再生仪', emoji: '🌬️', mats: 20, power: -40, prodOxy: 60, jobs: 3, type: 'internal' },
+                { id: 'hydro', name: '水培农场', emoji: '🍀', mats: 25, power: -15, prodFood: 10, jobs: 2, type: 'internal' }
+            ],
+            hab: [
+                { id: 'quarters', name: '标准居住区', emoji: '🏠', mats: 30, pop: 10, power: -10, type: 'internal' },
+                { id: 'luxury', name: '高级指挥塔', emoji: '🏰', mats: 120, pop: 25, power: -50, type: 'internal' }
+            ],
+            fab: [
+                { 
+                    id: 'shipyard', name: '深空自动化船坞', emoji: '🏗️', mats: 80, jobs: 12, type: 'external',
+                    modes: [
+                        { name: '轻型侦察机', prodShips: 0.2, power: -120, matsReq: 5, desc: '快速低耗生产' },
+                        { name: '重型工业舰', prodShips: 0.05, power: -400, matsReq: 25, desc: '高能耗大规模建造' }
+                    ]
+                },
+                { 
+                    id: 'nano', name: '纳米组装工厂', emoji: '🦾', mats: 180, power: -200, jobs: 20, type: 'internal',
+                    modes: [
+                        { name: '基础建材', prodMats: 60, power: -200, jobs: 20 },
+                        { name: '精密组件', prodMats: 100, power: -350, jobs: 35 }
+                    ]
+                },
+                { id: 'port', name: '空间物流港', emoji: '⚓', mats: 40, power: -20, prodMats: 5, jobs: 2, type: 'external' }
+            ]
+        };
+
+        let state = {
+            mats: 60,
+            food: 40,
+            oxy: 100,
+            ships: 0,
+            population: 0,
+            powerTotal: 0,
+            powerUsed: 0,
+            jobsTotal: 0,
+            selectedModule: null,
+            currentTab: 'hull',
+            activeDetailIndex: null,
+            grid: Array(100).fill(null).map(() => ({ unlocked: false, type: null, building: null })),
+            tickTimer: 0,
+            tickMax: 200, 
+            gameSpeed: 1,
+            isTestMode: false
+        };
+
+        function initStation() {
+            const field = document.getElementById('star-field');
+            for(let i=0; i<80; i++) {
+                const star = document.createElement('div');
+                star.className = 'absolute bg-white rounded-full opacity-50';
+                star.style.width = Math.random() * 2 + 'px';
+                star.style.height = star.style.width;
+                star.style.left = Math.random() * 100 + '%';
+                star.style.top = Math.random() * 100 + '%';
+                field.appendChild(star);
+            }
+
+            // 初始内部核心区域
+            for (let r = 4; r <= 5; r++) {
+                for (let c = 3; c <= 6; c++) {
+                    state.grid[r * 10 + c].unlocked = true;
+                    state.grid[r * 10 + c].type = 'internal';
+                }
+            }
+
+            // 新增：初始安装两个外部挂架区并预装设施
+            const startAssets = [
+                { index: 42, module: modules.energy.find(m => m.id === 'solar') }, // 左侧挂架：太阳能
+                { index: 47, module: modules.fab.find(m => m.id === 'port') }     // 右侧挂架：港口
+            ];
+
+            startAssets.forEach(asset => {
+                const cell = state.grid[asset.index];
+                cell.unlocked = true;
+                cell.type = 'external';
+                cell.building = { ...asset.module, active: true, currentMode: 0 };
+            });
+
+            const gridEl = document.getElementById('station-grid');
+            gridEl.innerHTML = '';
+            for (let i = 0; i < 100; i++) {
+                const cell = document.createElement('div');
+                cell.className = 'module-cell';
+                cell.dataset.index = i;
+                cell.onclick = (e) => {
+                    if (e.detail === 1) {
+                        setTimeout(() => {
+                            if (cell.dataset.doubleClick === 'true') {
+                                cell.dataset.doubleClick = 'false';
+                            } else {
+                                handleCellClick(i);
+                            }
+                        }, 200);
+                    }
+                };
+                cell.ondblclick = () => {
+                    cell.dataset.doubleClick = 'true';
+                    handleCellDemolish(i);
+                };
+                gridEl.appendChild(cell);
+                updateCellVisual(i);
+            }
+
+            switchTab('hull');
+            updateUI();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function handleCellClick(index) {
+            const cellState = state.grid[index];
+            const m = state.selectedModule;
+
+            // 扩建模式
+            if (m && m.expandType) {
+                if (cellState.unlocked) return;
+                if (!state.isTestMode && state.mats < m.mats) { addLog("物资不足！", "text-rose-500"); return; }
+                if (!state.isTestMode) state.mats -= m.mats;
+                cellState.unlocked = true;
+                cellState.type = m.expandType;
+                updateCellVisual(index);
+                updateUI();
+                addLog(`${m.name} 完成 [${index}]`);
+                return;
+            }
+
+            // 详情菜单模式
+            if (!m && cellState.unlocked && cellState.building) {
+                openDetail(index);
+                return;
+            }
+
+            // 建造模式
+            if (m && cellState.unlocked && !cellState.building) {
+                if (m.type && cellState.type !== m.type) {
+                    addLog(`环境不匹配！需要${m.type === 'internal' ? '内部' : '外部'}`, "text-amber-500");
+                    return;
+                }
+                if (!state.isTestMode && state.mats < m.mats) { addLog("物资不足。", "text-rose-500"); return; }
+                if (!state.isTestMode) state.mats -= m.mats;
+                cellState.building = { ...m, active: true, currentMode: 0 };
+                updateCellVisual(index);
+                calculateStats();
+                updateUI();
+                addLog(`模块对接: ${m.name}`);
+                return;
+            }
+        }
+
+        function openDetail(index) {
+            state.activeDetailIndex = index;
+            const b = state.grid[index].building;
+            const panel = document.getElementById('detail-panel');
+            const title = document.getElementById('detail-title');
+            const status = document.getElementById('detail-status');
+            const selector = document.getElementById('mode-selector');
+            const toggleBtn = document.getElementById('toggle-building-btn');
+
+            title.innerText = b.name;
+            status.innerText = `状态: ${b.active ? '在线运行' : '脱机停工'}`;
+            toggleBtn.innerText = b.active ? '脱机' : '上线';
+            toggleBtn.className = b.active ? "py-2 bg-slate-800 text-[10px] font-bold rounded-lg border border-slate-700 hover:border-amber-500" : "py-2 bg-cyan-900/30 text-cyan-400 text-[10px] font-bold rounded-lg border border-cyan-500 hover:bg-cyan-500/20";
+
+            selector.innerHTML = '';
+            if (b.modes) {
+                const head = document.createElement('div');
+                head.className = "text-[8px] text-slate-500 uppercase font-bold mb-1";
+                head.innerText = "选择生产调度方案";
+                selector.appendChild(head);
+
+                b.modes.forEach((mode, idx) => {
+                    const opt = document.createElement('button');
+                    opt.className = `w-full p-3 rounded-lg text-left mode-option ${b.currentMode === idx ? 'selected' : ''}`;
+                    opt.onclick = () => selectMode(index, idx);
+                    opt.innerHTML = `
+                        <div class="flex justify-between items-center">
+                            <span class="text-[10px] font-bold ${b.currentMode === idx ? 'text-cyan-400' : 'text-slate-300'}">${mode.name}</span>
+                            <span class="text-[8px] text-slate-500">⚡ ${mode.power || 0}</span>
+                        </div>
+                        <div class="text-[8px] text-slate-500 mt-1">
+                            ${mode.prodMats ? `物资 +${mode.prodMats} ` : ''}
+                            ${mode.prodShips ? `飞船 +${mode.prodShips}/周期 ` : ''}
+                            ${mode.matsReq ? `消耗物资 -${mode.matsReq} ` : ''}
+                            ${mode.prodFood ? `粮食 +${mode.prodFood} ` : ''}
+                            ${mode.prodOxy ? `氧气 +${mode.prodOxy} ` : ''}
+                        </div>
+                    `;
+                    selector.appendChild(opt);
+                });
+            } else {
+                selector.innerHTML = `<div class="text-[9px] text-slate-600 italic">该模块没有可调度的生产模式。</div>`;
+            }
+
+            panel.style.display = 'flex';
+        }
+
+        function closeDetail() {
+            document.getElementById('detail-panel').style.display = 'none';
+            state.activeDetailIndex = null;
+        }
+
+        function selectMode(cellIndex, modeIndex) {
+            state.grid[cellIndex].building.currentMode = modeIndex;
+            addLog(`调度更新: ${state.grid[cellIndex].building.name} -> ${state.grid[cellIndex].building.modes[modeIndex].name}`);
+            openDetail(cellIndex); // 刷新UI
+            calculateStats();
+            updateUI();
+        }
+
+        function toggleCurrentBuilding() {
+            if (state.activeDetailIndex === null) return;
+            const b = state.grid[state.activeDetailIndex].building;
+            b.active = !b.active;
+            updateCellVisual(state.activeDetailIndex);
+            calculateStats();
+            updateUI();
+            openDetail(state.activeDetailIndex);
+        }
+
+        function demolishCurrent() {
+            if (state.activeDetailIndex === null) return;
+            const idx = state.activeDetailIndex;
+            closeDetail();
+            handleCellDemolish(idx);
+        }
+
+        function handleCellDemolish(index) {
+            const cellState = state.grid[index];
+            if (!cellState.unlocked) return;
+
+            if (cellState.building) {
+                const refund = Math.floor(cellState.building.mats * 0.7);
+                if (!state.isTestMode) state.mats += refund;
+                addLog(`拆除 ${cellState.building.name}: 回收 +${refund}`, "text-emerald-400");
+                cellState.building = null;
+            } else {
+                const baseCost = cellState.type === 'internal' ? 10 : 15;
+                const refund = Math.floor(baseCost * 0.5);
+                if (!state.isTestMode) state.mats += refund;
+                cellState.unlocked = false;
+                cellState.type = null;
+                addLog(`撤回结构: 回收 +${refund}`, "text-emerald-600");
+            }
+
+            updateCellVisual(index);
+            calculateStats();
+            updateUI();
+        }
+
+        function gameLoop() {
+            if (state.gameSpeed > 0) {
+                state.tickTimer += state.gameSpeed;
+                const progress = (state.tickTimer / state.tickMax) * 100;
+                document.getElementById('global-progress').style.width = `${Math.min(100, progress)}%`;
+                if (state.tickTimer >= state.tickMax) {
+                    processTick();
+                    state.tickTimer = 0;
+                }
+            }
+            requestAnimationFrame(gameLoop);
+        }
+
+        function processTick() {
+            let mats = 0, food = 0, oxyGen = 0, oxyCons = 0, currentPowerUsed = 0, currentJobsUsed = 0, shipProd = 0;
+            
+            // 首先预计算电力需求（含船坞动态判定）
+            state.grid.forEach(cell => {
+                const b = cell.building;
+                if (b && b.active) {
+                    const mode = b.modes ? b.modes[b.currentMode] : b;
+                    
+                    // 船坞特有逻辑：如果物资不足，不产生电耗
+                    if (b.id === 'shipyard') {
+                        if (state.mats >= (mode.matsReq || 0)) {
+                            currentPowerUsed += Math.abs(mode.power || 0);
+                        }
+                    } else {
+                        if (mode.power < 0) currentPowerUsed += Math.abs(mode.power);
+                    }
+                    
+                    if (mode.jobs) currentJobsUsed += mode.jobs;
+                    if (mode.oxy < 0) oxyCons += Math.abs(mode.oxy);
+                }
+            });
+
+            const pEff = state.powerTotal >= currentPowerUsed ? 1.0 : 0.2;
+            const lEff = currentJobsUsed === 0 ? 1.0 : Math.min(1.0, state.population / currentJobsUsed);
+            const oEff = state.oxy > 10 ? 1.0 : 0.1;
+
+            state.grid.forEach(cell => {
+                const b = cell.building;
+                if (b && b.active) {
+                    const mode = b.modes ? b.modes[b.currentMode] : b;
+                    const eff = (b.id === 'solar' || b.id === 'fusion') ? 1.0 : (pEff * lEff * oEff);
+                    
+                    if (b.id === 'shipyard') {
+                        // 船坞生产：需消耗物资且受效率影响
+                        if (state.mats >= (mode.matsReq || 0) * eff) {
+                            state.mats -= (mode.matsReq || 0) * eff;
+                            shipProd += (mode.prodShips || 0) * eff;
+                        }
+                    } else {
+                        if (mode.prodMats) mats += mode.prodMats * eff;
+                    }
+                    
+                    if (mode.prodFood) food += mode.prodFood * eff;
+                    if (mode.prodOxy) oxyGen += mode.prodOxy * eff;
+                }
+            });
+
+            const foodCons = Math.ceil(state.population * 0.4);
+            const oxyPopCons = Math.ceil(state.population * 0.6);
+            
+            state.food = Math.max(0, state.food - foodCons);
+            const oxyNet = oxyGen - (oxyCons + oxyPopCons);
+            state.oxy = Math.max(0, Math.min(100, state.oxy + oxyNet / 4));
+
+            if (!state.isTestMode) state.mats += Math.floor(mats);
+            state.food += Math.floor(food);
+            state.ships += shipProd;
+
+            if (state.oxy <= 0 && state.population > 0) {
+                state.population = Math.max(0, state.population - 1);
+                addLog("致命警告：氧气归零！", "text-rose-600 animate-pulse");
+            }
+            updateUI();
+        }
+
+        function calculateStats() {
+            let pGen = 0, pCons = 0, popT = 0, jobsT = 0;
+            state.grid.forEach(cell => {
+                const b = cell.building;
+                if (b && b.active) {
+                    const mode = b.modes ? b.modes[b.currentMode] : b;
+                    if (mode.power > 0) pGen += mode.power; else pCons += Math.abs(mode.power || 0);
+                    if (mode.pop) popT += mode.pop;
+                    if (mode.jobs) jobsT += mode.jobs;
+                }
+            });
+            state.powerTotal = pGen; state.powerUsed = pCons; state.population = popT; state.jobsTotal = jobsT;
+        }
+
+        function updateUI() {
+            const set = (id, val, crit = false) => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.innerText = val;
+                    el.className = crit ? 'text-rose-500 animate-pulse font-bold text-sm' : 'text-cyan-400 font-bold text-sm';
+                }
+            };
+            set('stat-mats', state.isTestMode ? '999k+' : Math.floor(state.mats));
+            set('stat-oxy', `${Math.floor(state.oxy)}%`, state.oxy < 25);
+            set('stat-food', Math.floor(state.food), state.food < 10);
+            set('stat-power', `${state.powerUsed} / ${state.powerTotal}`, state.powerUsed > state.powerTotal);
+            set('stat-jobs', `${state.population} / ${state.jobsTotal}`, state.population < state.jobsTotal);
+            set('stat-ships', state.ships.toFixed(1));
+        }
+
+        function updateCellVisual(index) {
+            const cellState = state.grid[index];
+            const cellEl = document.querySelector(`.module-cell[data-index="${index}"]`);
+            cellEl.className = 'module-cell';
+            if (!cellState.unlocked) { cellEl.classList.add('locked'); cellEl.innerHTML = ''; return; }
+            cellEl.classList.add(cellState.type);
+            const b = cellState.building;
+            if (!b) {
+                cellEl.innerHTML = `<span class="env-tag">${cellState.type.slice(0,3)}</span>`;
+            } else {
+                cellEl.classList.add('occupied');
+                if (!b.active) cellEl.classList.add('offline');
+                cellEl.innerHTML = `<div class="progress-ring"></div><span>${b.emoji}</span><span class="env-tag">${cellState.type.slice(0,3)}</span>`;
+            }
+        }
+
+        function switchTab(tab) {
+            state.currentTab = tab;
+            document.querySelectorAll('#category-tabs button').forEach(btn => {
+                btn.className = 'py-3 text-[10px] font-bold border-b-2 border-transparent hover:bg-slate-800';
+                if (btn.innerText === { hull: '扩建', energy: '能源', life: '维生', hab: '居住', fab: '工业' }[tab]) {
+                    btn.className = 'py-3 text-[10px] font-bold border-b-2 border-cyan-500 bg-cyan-500/10';
+                }
+            });
+            renderModuleList();
+        }
+
+        function renderModuleList() {
+            const list = document.getElementById('module-list');
+            list.innerHTML = '';
+            modules[state.currentTab].forEach(m => {
+                const isSelected = state.selectedModule && state.selectedModule.id === m.id;
+                const card = document.createElement('div');
+                card.className = `p-3 rounded-lg border-2 cursor-pointer transition-all ${isSelected ? 'border-cyan-500 bg-cyan-500/10' : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'}`;
+                card.onclick = () => { state.selectedModule = isSelected ? null : m; renderModuleList(); };
+                card.innerHTML = `
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-xl">${m.emoji}</span>
+                        <div class="text-[9px] font-bold text-blue-400">MAT ${m.mats}</div>
+                    </div>
+                    <div class="font-bold text-[11px] orbitron text-slate-200">${m.name}</div>
+                `;
+                list.appendChild(card);
+            });
+        }
+
+        function setSpeed(s) {
+            state.gameSpeed = s;
+            document.querySelectorAll('.btn-mode').forEach(b => b.classList.remove('active'));
+            document.getElementById(`speed-${s}`).classList.add('active');
+        }
+
+        function toggleTestMode() {
+            state.isTestMode = !state.isTestMode;
+            document.getElementById('test-mode-btn').classList.toggle('active', state.isTestMode);
+            addLog(state.isTestMode ? "协议更新：物资无限已激活" : "协议更新：回归配给制", state.isTestMode ? "text-rose-400" : "text-cyan-800");
+            updateUI();
+        }
+
+        function addLog(msg, color = "text-cyan-800") {
+            const log = document.getElementById('log-console');
+            const d = document.createElement('div');
+            d.className = color; d.innerText = `> ${msg}`;
+            log.prepend(d);
+            if(log.children.length > 10) log.lastChild.remove();
+        }
+
+        function clearSelection() { state.selectedModule = null; renderModuleList(); }
+
+        window.onload = initStation;
+    </script>
+</body>
+</html>
